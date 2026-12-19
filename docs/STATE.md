@@ -1,0 +1,10 @@
+# Omen Build State
+
+Track progress strictly Brick by Brick (see [ARCHITECTURE.md](ARCHITECTURE.md) and [AGENTS.md](AGENTS.md)).
+
+- [x] **Brick 1 — Ollama running on YasMan:** Install Ollama on YasMan, pull `llama3.2:3b`, and verify `ollama run llama3.2:3b` responds.
+- [x] **Brick 2 — Give Omen an identity:** `soul.md` + minimal `chat.py` loading `soul.md` as system prompt + `pytest` test.
+- [x] **Brick 3 — A real message bus:** SQLite `events.db` in WAL mode replacing in-memory chat history + `pytest` test.
+- [x] **Brick 4 — The first real agent:** Coder (`Qwen2.5-Coder-7B`) as a second Ollama call with `keep_alive=0` + `pytest` test.
+- [x] **Option B — Grounding, Memory & Rule Guard:** Live state grounding in `events.db`, Markdown-first memory (`memory/docs/` + vector index), and git-committing `update_protected_file` + `pytest` test.
+- [x] **Brick 5 — Bring in the spare laptop:** Wire `DESKTOP-I9RN5QR` as always-on Mission Control via Tailscale + Wake-on-LAN + `pytest` test.

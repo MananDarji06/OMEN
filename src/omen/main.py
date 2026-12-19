@@ -1,0 +1,143 @@
+"""Minimal terminal chat loop for Omen (Brick 2)."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Any
+
+import ollama
+
+from omen import PROJECT_ROOT as BASE_DIR
+from omen.agents.coder import run_coder
+from omen.agents.router import route_input
+from omen.db.event_bus import (
+    _load_env_file,
+    get_db_path,
+    get_recent_events,
+    get_system_state_summary,
+    init_db,
+    log_event,
+)
+from omen.memory.store import append_memory, retrieve_memories
+
+DEFAULT_MODEL = "gemma3:4b"
+
+
+def load_env(env_path: Path | None = None) -> None:
+    """Load key=value pairs from a .env file into os.environ if unset."""
+    _load_env_file(env_path)
+
+
+def get_model(env_path: Path | None = None) -> str:
+    """Return the configured OMEN_MODEL or fall back to DEFAULT_MODEL."""
+    load_env(env_path)
+    return os.environ.get("OMEN_MODEL", "").strip() or DEFAULT_MODEL
+
+
+def load_soul(soul_path: Path | None = None) -> str:
+    """Read Omen's system prompt from soul.md."""
+    return (soul_path or (BASE_DIR / "prompts" / "soul.md")).read_text(encoding="utf-8").strip()
+
+
+def _extract_content(response: Any) -> str:
+    """Extract assistant text from either an ollama response object or dict."""
+    return response["message"]["content"] if isinstance(response, dict) else response.message.content
+
+
+def send_turn(client: Any, model: str, history: list[dict[str, str]], user_text: str) -> str:
+    """Append a user turn, call Ollama chat, append assistant reply, and return it."""
+    history.append({"role": "user", "content": user_text})
+    reply = _extract_content(client.chat(model=model, messages=history))
+    history.append({"role": "assistant", "content": reply})
+    return reply
+
+
+def build_system_prompt(base_soul: str, db_path: Path | None = None, query: str = "", docs_dir: Path | None = None, chroma_dir: Path | None = None) -> str:
+    """Attach [LIVE SYSTEM STATE] and relevant memories to Omen's system prompt."""
+    state = get_system_state_summary(db_path=db_path)
+    grounding = "ONLY reference tasks, events, or agents explicitly listed in [LIVE SYSTEM STATE] below. Never invent project names or fake status."
+    sections = [base_soul, grounding, f"[LIVE SYSTEM STATE]\n{state}"]
+    memories = retrieve_memories(query, k=3, docs_dir=docs_dir, chroma_dir=chroma_dir) if query else []
+    if memories:
+        sections.append("[RELEVANT MEMORY]\n" + "\n".join(f"- ({m['collection']}) {m['text']}" for m in memories))
+    return "\n\n".join(sections)
+
+
+def load_history(soul_path: Path | None = None, db_path: Path | None = None, limit: int = 10) -> list[dict[str, str]]:
+    """Build initial chat history from soul.md and recent persisted turns."""
+    history: list[dict[str, str]] = [{"role": "system", "content": load_soul(soul_path)}]
+    for event in reversed(get_recent_events(limit=limit, project_id="omen", db_path=db_path)):
+        if event["from_agent"] == "user" and event["to_agent"] == "omen":
+            if event["completed"]:
+                history.append({"role": "user", "content": event["completed"]})
+            if event["handing_off"]:
+                history.append({"role": "assistant", "content": event["handing_off"]})
+    return history
+
+
+def print_history(db_path: Path | None = None, limit: int = 5) -> None:
+    """Print the last `limit` logged events from events.db."""
+    events = get_recent_events(limit=limit, db_path=db_path)
+    if not events:
+        print("No events logged yet.\n")
+        return
+    for e in reversed(events):
+        print(f"[{e['id']}] {e['timestamp']} | {e['from_agent']} -> {e['to_agent']} ({e['status']}) | {e['completed']}")
+    print()
+
+
+def run_chat(
+    client: Any = None,
+    model: str | None = None,
+    soul_path: Path | None = None,
+    env_path: Path | None = None,
+    db_path: Path | None = None,
+) -> None:
+    """Run the interactive terminal chat loop until /exit or Ctrl+C."""
+    active_model = model or get_model(env_path)
+    active_db = init_db(db_path if db_path is not None else get_db_path(env_path))
+    history = load_history(soul_path=soul_path, db_path=active_db)
+    active_client = client if client is not None else ollama.Client()
+    base_soul = history[0]["content"]
+
+    print(f"Omen online ({active_model}). Type /code <task>, /remember <fact>, /history, or /exit.\n")
+    while True:
+        try:
+            user_input = input("You: ").strip()
+        except (KeyboardInterrupt, EOFError):
+            print("\nOmen: Catch you later.")
+            break
+        if not user_input:
+            continue
+        if user_input == "/exit":
+            print("Omen: Catch you later.")
+            break
+        if user_input == "/history":
+            print_history(db_path=active_db, limit=5)
+            continue
+        if user_input == "/remember" or user_input.startswith("/remember "):
+            fact = user_input[9:].strip()
+            if not fact:
+                print("Usage: /remember <fact>\n")
+                continue
+            append_memory("preferences", fact)
+            print("Remembered in preferences.md.\n")
+            continue
+        history[0]["content"] = build_system_prompt(base_soul, db_path=active_db, query=user_input)
+        intent, payload = route_input(user_input)
+        if intent == "task":
+            if not payload:
+                print("Usage: /code <task>\n")
+                continue
+            coder_out = run_coder(payload, project_id="omen", client=active_client, db_path=active_db, env_path=env_path)
+            synth_prompt = f"Task: {payload}\n\nCoder output:\n{coder_out}\n\nPresent this to Manan in your voice, preserving all code."
+            reply = send_turn(active_client, active_model, history, synth_prompt)
+        else:
+            reply = send_turn(active_client, active_model, history, user_input)
+        log_event(from_agent="user", to_agent="omen", completed=user_input, handing_off=reply, status="done", project_id="omen", db_path=active_db)
+        print(f"Omen: {reply}\n")
+
+
+if __name__ == "__main__":
+    run_chat()
