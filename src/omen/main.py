@@ -10,6 +10,7 @@ import ollama
 
 from omen import PROJECT_ROOT as BASE_DIR
 from omen.agents.coder import run_coder
+from omen.agents.guardian import run_guardian
 from omen.agents.planner import run_planner
 from omen.agents.router import route_input
 from omen.db.event_bus import (
@@ -25,22 +26,18 @@ def load_env(env_path: Path | None = None) -> None:
     """Load key=value pairs from a .env file into os.environ if unset."""
     _load_env_file(env_path)
 
-
 def get_model(env_path: Path | None = None) -> str:
     """Return the configured OMEN_MODEL or fall back to DEFAULT_MODEL."""
     load_env(env_path)
     return os.environ.get("OMEN_MODEL", "").strip() or DEFAULT_MODEL
 
-
 def load_soul(soul_path: Path | None = None) -> str:
     """Read Omen's system prompt from soul.md."""
     return (soul_path or (BASE_DIR / "prompts" / "soul.md")).read_text(encoding="utf-8").strip()
 
-
 def _extract_content(response: Any) -> str:
     """Extract assistant text from either an ollama response object or dict."""
     return response["message"]["content"] if isinstance(response, dict) else response.message.content
-
 
 def send_turn(client: Any, model: str, history: list[dict[str, str]], user_text: str) -> str:
     """Append a user turn, call Ollama chat, append assistant reply, and return it."""
@@ -95,7 +92,7 @@ def run_chat(
     active_client = client if client is not None else ollama.Client()
     base_soul = history[0]["content"]
 
-    print(f"Omen online ({active_model}). Type /code <task>, /remember <fact>, /history, or /exit.\n")
+    print(f"Omen online ({active_model}). Type /code <task>, /remember <fact>, /history, /guardian, or /exit.\n")
     while True:
         try:
             user_input = input("You: ").strip()
@@ -110,13 +107,16 @@ def run_chat(
         if user_input == "/history":
             print_history(db_path=active_db, limit=5)
             continue
+        if user_input == "/guardian":
+            report = run_guardian(project_id="omen", db_path=active_db, tasks_db_path=tasks_db_path, env_path=env_path)
+            reply = send_turn(active_client, active_model, history, f"Guardian audit:\n{report}\n\nPresent clearly in your voice.")
+            print(f"Omen: {reply}\n")
+            continue
         if user_input == "/remember" or user_input.startswith("/remember "):
             fact = user_input[9:].strip()
-            if not fact:
-                print("Usage: /remember <fact>\n")
-                continue
-            append_memory("preferences", fact)
-            print("Remembered in preferences.md.\n")
+            if fact:
+                append_memory("preferences", fact)
+            print("Remembered in preferences.md.\n" if fact else "Usage: /remember <fact>\n")
             continue
         history[0]["content"] = build_system_prompt(base_soul, db_path=active_db, query=user_input)
         intent, payload = route_input(user_input)
@@ -126,7 +126,7 @@ def run_chat(
                 continue
             run_planner(payload, project_id="omen", client=active_client, db_path=active_db, env_path=env_path, tasks_db_path=tasks_db_path)
             outputs: list[tuple[str, str]] = []
-            while (claimed := claim_next_task("yasman", db_path=tasks_db_path, env_path=env_path)) is not None:
+            while (claimed := claim_next_task("yasman", agent_required="coder", db_path=tasks_db_path, env_path=env_path)) is not None:
                 task_payload = claimed["payload"]
                 try:
                     coder_out = run_coder(task_payload, project_id="omen", client=active_client, db_path=active_db, env_path=env_path)

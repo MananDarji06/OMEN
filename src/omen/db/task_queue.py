@@ -89,13 +89,11 @@ def enqueue_task(
 
 def claim_next_task(
     machine: str,
+    agent_required: str | None = None,
     db_path: Path | str | None = None,
     env_path: Path | None = None,
 ) -> dict[str, Any] | None:
-    """Atomically claim the highest-priority queued task for the given machine.
-
-    Higher integer priority values are claimed first, with FIFO id tie-breaking.
-    """
+    """Atomically claim the highest-priority queued task for `machine` (and optional agent)."""
     if machine not in VALID_MACHINES:
         raise ValueError(f"Invalid machine: {machine!r}")
     path = init_tasks_db(db_path, env_path)
@@ -105,10 +103,11 @@ def claim_next_task(
             """
             SELECT * FROM tasks
             WHERE assigned_machine = ? AND status = 'queued'
+              AND (? IS NULL OR agent_required = ?)
             ORDER BY priority DESC, id ASC
             LIMIT 1
             """,
-            (machine,),
+            (machine, agent_required, agent_required),
         ).fetchone()
         if row is None:
             conn.commit()
