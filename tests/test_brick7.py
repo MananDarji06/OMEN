@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from omen import main as chat
-from omen.db.task_queue import get_connection
+from omen.db.task_queue import enqueue_task, get_connection
 
 
 def test_task_flows_through_queue_claim_coder_and_complete(tmp_path, monkeypatch):
@@ -31,6 +31,11 @@ def test_task_flows_through_queue_claim_coder_and_complete(tmp_path, monkeypatch
             assert row["assigned_machine"] == "yasman"
         return "def fib(n): return n"
 
+    monkeypatch.setattr(
+        chat,
+        "run_planner",
+        lambda p, **kw: str(enqueue_task("omen", "coder", p, priority=5, assigned_machine="yasman", db_path=tasks_db)),
+    )
     monkeypatch.setattr(chat, "run_coder", fake_run_coder)
 
     mock_client = MagicMock()
@@ -62,6 +67,11 @@ def test_task_marks_failed_when_coder_raises(tmp_path, monkeypatch):
     def boom(task: str, **kwargs) -> str:
         raise RuntimeError("coder crashed")
 
+    monkeypatch.setattr(
+        chat,
+        "run_planner",
+        lambda p, **kw: str(enqueue_task("omen", "coder", p, priority=5, assigned_machine="yasman", db_path=tasks_db)),
+    )
     monkeypatch.setattr(chat, "run_coder", boom)
     monkeypatch.setattr("builtins.input", lambda _: "/code crash test")
 

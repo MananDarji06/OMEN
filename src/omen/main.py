@@ -10,6 +10,7 @@ import ollama
 
 from omen import PROJECT_ROOT as BASE_DIR
 from omen.agents.coder import run_coder
+from omen.agents.planner import run_planner
 from omen.agents.router import route_input
 from omen.db.event_bus import (
     _load_env_file, get_db_path, get_recent_events, get_system_state_summary, init_db, log_event,
@@ -63,12 +64,12 @@ def build_system_prompt(base_soul: str, db_path: Path | None = None, query: str 
 def load_history(soul_path: Path | None = None, db_path: Path | None = None, limit: int = 10) -> list[dict[str, str]]:
     """Build initial chat history from soul.md and recent persisted turns."""
     history: list[dict[str, str]] = [{"role": "system", "content": load_soul(soul_path)}]
-    for event in reversed(get_recent_events(limit=limit, project_id="omen", db_path=db_path)):
-        if event["from_agent"] == "user" and event["to_agent"] == "omen":
-            if event["completed"]:
-                history.append({"role": "user", "content": event["completed"]})
-            if event["handing_off"]:
-                history.append({"role": "assistant", "content": event["handing_off"]})
+    for e in reversed(get_recent_events(limit=limit, project_id="omen", db_path=db_path)):
+        if e["from_agent"] == "user" and e["to_agent"] == "omen":
+            if e["completed"]:
+                history.append({"role": "user", "content": e["completed"]})
+            if e["handing_off"]:
+                history.append({"role": "assistant", "content": e["handing_off"]})
     return history
 
 
@@ -123,19 +124,19 @@ def run_chat(
             if not payload:
                 print("Usage: /code <task>\n")
                 continue
-            enqueue_task("omen", "coder", payload, priority=5, assigned_machine="yasman", db_path=tasks_db_path, env_path=env_path)
-            claimed = claim_next_task("yasman", db_path=tasks_db_path, env_path=env_path)
-            task_payload = claimed["payload"] if claimed else payload
-            try:
-                coder_out = run_coder(task_payload, project_id="omen", client=active_client, db_path=active_db, env_path=env_path)
-            except Exception:
-                if claimed:
+            run_planner(payload, project_id="omen", client=active_client, db_path=active_db, env_path=env_path, tasks_db_path=tasks_db_path)
+            outputs: list[tuple[str, str]] = []
+            while (claimed := claim_next_task("yasman", db_path=tasks_db_path, env_path=env_path)) is not None:
+                task_payload = claimed["payload"]
+                try:
+                    coder_out = run_coder(task_payload, project_id="omen", client=active_client, db_path=active_db, env_path=env_path)
+                except Exception:
                     complete_task(claimed["id"], status="failed", db_path=tasks_db_path, env_path=env_path)
-                raise
-            if claimed:
+                    raise
                 complete_task(claimed["id"], status="done", db_path=tasks_db_path, env_path=env_path)
-            synth_prompt = f"Task: {payload}\n\nCoder output:\n{coder_out}\n\nPresent this to Manan in your voice, preserving all code."
-            reply = send_turn(active_client, active_model, history, synth_prompt)
+                outputs.append((task_payload, coder_out))
+            body = "\n\n".join(f"Task: {tp}\nCoder output:\n{out}" for tp, out in outputs) if outputs else f"Task: {payload}\nCoder output:\n{run_coder(payload, project_id='omen', client=active_client, db_path=active_db, env_path=env_path)}"
+            reply = send_turn(active_client, active_model, history, f"{body}\n\nPresent this to Manan in your voice, preserving all code.")
         else:
             reply = send_turn(active_client, active_model, history, user_input)
         log_event(from_agent="user", to_agent="omen", completed=user_input, handing_off=reply, status="done", project_id="omen", db_path=active_db)

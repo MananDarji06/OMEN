@@ -97,6 +97,7 @@ def test_run_chat_code_command_and_task_trigger_coder(tmp_path, monkeypatch):
     inputs = iter(["/code write a square function in python", "/exit"])
     monkeypatch.setattr("builtins.input", lambda _: next(inputs))
     monkeypatch.setenv("CODER_MODEL", "qwen2.5-coder:7b")
+    monkeypatch.setattr(chat, "run_planner", lambda *a, **kw: "")
 
     chat.run_chat(
         client=mock_client,
