@@ -11,6 +11,7 @@ import ollama
 from omen import PROJECT_ROOT as BASE_DIR
 from omen.db.event_bus import get_db_path, init_db, log_event
 from omen.network.yasman_bridge import get_yasman_url
+from omen.tools import CODER_TOOLS, execute_tool_call
 
 DEFAULT_CODER_MODEL = "qwen2.5-coder:7b"
 
@@ -46,8 +47,23 @@ def get_coder_model(env_path: Path | None = None) -> str:
 def _extract_content(response: Any) -> str:
     """Extract assistant text from either an ollama response object or dict."""
     if isinstance(response, dict):
-        return response["message"]["content"]
-    return response.message.content
+        return response.get("message", {}).get("content", "") or ""
+    return getattr(response.message, "content", "") or ""
+
+
+def _extract_tool_calls(response: Any) -> list[Any]:
+    """Extract tool_calls list from either an ollama response object or dict."""
+    if isinstance(response, dict):
+        return list(response.get("message", {}).get("tool_calls") or [])
+    return list(getattr(response.message, "tool_calls", None) or [])
+
+
+def _parse_tool_call(tc: Any) -> tuple[str, Any]:
+    """Return (tool_name, arguments) from a dict or ollama ToolCall object."""
+    fn = tc["function"] if isinstance(tc, dict) else tc.function
+    name = fn["name"] if isinstance(fn, dict) else fn.name
+    args = fn.get("arguments", {}) if isinstance(fn, dict) else fn.arguments
+    return name, args
 
 
 def run_coder(
@@ -57,8 +73,10 @@ def run_coder(
     model: str | None = None,
     db_path: Path | str | None = None,
     env_path: Path | None = None,
+    workspace_root: Path | None = None,
+    max_iterations: int = 10,
 ) -> str:
-    """Delegate a coding task to Coder with keep_alive=0 and log bus events."""
+    """Delegate a coding task to Coder with tool-calling loop and keep_alive=0."""
     clean_task = task.strip()
     if not clean_task:
         raise ValueError("Coder task must not be empty.")
@@ -82,15 +100,27 @@ def run_coder(
         db_path=active_db,
     )
 
-    response = active_client.chat(
-        model=active_model,
-        messages=[
-            {"role": "system", "content": CODER_SYSTEM_PROMPT},
-            {"role": "user", "content": clean_task},
-        ],
-        keep_alive=0,
-    )
-    result = _extract_content(response)
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": CODER_SYSTEM_PROMPT},
+        {"role": "user", "content": clean_task},
+    ]
+    result = ""
+    for _ in range(max_iterations):
+        response = active_client.chat(
+            model=active_model,
+            messages=list(messages),
+            tools=CODER_TOOLS,
+            keep_alive=0,
+        )
+        result = _extract_content(response)
+        tool_calls = _extract_tool_calls(response)
+        if not tool_calls:
+            break
+        messages.append({"role": "assistant", "content": result, "tool_calls": tool_calls})
+        for tc in tool_calls:
+            name, args = _parse_tool_call(tc)
+            tool_output = execute_tool_call(name, args, workspace_root=workspace_root)
+            messages.append({"role": "tool", "content": tool_output})
 
     log_event(
         from_agent="coder",
