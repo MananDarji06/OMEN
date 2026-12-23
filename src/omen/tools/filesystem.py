@@ -65,20 +65,30 @@ def _resolve_safe_path(raw_path: str, workspace_root: Path | None = None) -> Pat
     return target
 
 
+def _is_secret_path(target: Path, root: Path) -> bool:
+    """Block reading or writing secret files such as .env."""
+    rel_parts = [p.lower() for p in target.relative_to(root).parts]
+    return target.name.lower() == ".env" or ".env" in rel_parts
+
+
 def _is_protected_path(target: Path, root: Path) -> bool:
     """Block writes to protected rule/identity/secret paths."""
     rel_parts = [p.lower() for p in target.relative_to(root).parts]
-    if target.name.lower() in PROTECTED_NAMES:
-        return True
-    if ".git" in rel_parts or "rules" in rel_parts:
-        return True
-    return False
+    return (
+        _is_secret_path(target, root)
+        or target.name.lower() in PROTECTED_NAMES
+        or ".git" in rel_parts
+        or "rules" in rel_parts
+    )
 
 
 def read_file(path: str, workspace_root: Path | None = None) -> str:
     """Read a workspace file and return its contents or an error message."""
     try:
-        target = _resolve_safe_path(path, workspace_root)
+        root = (workspace_root or PROJECT_ROOT).resolve()
+        target = _resolve_safe_path(path, root)
+        if _is_secret_path(target, root):
+            return f"Error: '{path}' is protected and cannot be read by read_file."
         if not target.is_file():
             return f"Error: File not found: {path}"
         return target.read_text(encoding="utf-8")
@@ -132,11 +142,7 @@ def execute_tool_call(
     if name == "read_file":
         return read_file(args.get("path", ""), workspace_root=workspace_root)
     if name == "write_file":
-        return write_file(
-            args.get("path", ""),
-            args.get("content", ""),
-            workspace_root=workspace_root,
-        )
+        return write_file(args.get("path", ""), args.get("content", ""), workspace_root=workspace_root)
     if name == "list_files":
         return list_files(args.get("path", "."), workspace_root=workspace_root)
     return f"Error: Unknown tool '{name}'"

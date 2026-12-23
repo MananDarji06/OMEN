@@ -34,12 +34,15 @@ def test_run_coder_passes_keep_alive_zero_and_logs_handoff(tmp_path, monkeypatch
     )
 
     assert result == "def add(a, b): return a + b"
-    mock_client.chat.assert_called_once()
-    kwargs = mock_client.chat.call_args.kwargs
-    assert kwargs["model"] == "qwen2.5-coder:7b"
-    assert kwargs["keep_alive"] == 0
-    assert kwargs["messages"][0] == {"role": "system", "content": CODER_SYSTEM_PROMPT}
-    assert kwargs["messages"][1] == {"role": "user", "content": "Write an add function in Python"}
+    assert mock_client.chat.call_count == 2
+    first_kwargs = mock_client.chat.call_args_list[0].kwargs
+    assert first_kwargs["model"] == "qwen2.5-coder:7b"
+    assert first_kwargs["keep_alive"] == "5m"
+    assert first_kwargs["messages"][0] == {"role": "system", "content": CODER_SYSTEM_PROMPT}
+    assert first_kwargs["messages"][1] == {"role": "user", "content": "Write an add function in Python"}
+    unload_kwargs = mock_client.chat.call_args_list[1].kwargs
+    assert unload_kwargs["keep_alive"] == 0
+    assert unload_kwargs["messages"] == []
 
     events = get_recent_events(limit=10, db_path=db_file)
     assert len(events) == 2
@@ -88,19 +91,28 @@ def test_run_chat_code_command_and_task_trigger_coder(tmp_path, monkeypatch):
     mock_client = MagicMock()
     mock_client.chat.side_effect = [
         {"message": {"content": "def sq(x): return x * x"}},
+        {"message": {"content": ""}},
         {"message": {"content": "Ye le bhai:\n```python\ndef sq(x): return x * x\n```"}},
     ]
     inputs = iter(["/code write a square function in python", "/exit"])
     monkeypatch.setattr("builtins.input", lambda _: next(inputs))
     monkeypatch.setenv("CODER_MODEL", "qwen2.5-coder:7b")
 
-    chat.run_chat(client=mock_client, model="gemma3:4b", soul_path=soul_file, db_path=db_file)
+    chat.run_chat(
+        client=mock_client,
+        model="gemma3:4b",
+        soul_path=soul_file,
+        db_path=db_file,
+        tasks_db_path=tmp_path / "tasks.db",
+    )
 
-    assert mock_client.chat.call_count == 2
+    assert mock_client.chat.call_count == 3
     coder_call = mock_client.chat.call_args_list[0].kwargs
-    omen_call = mock_client.chat.call_args_list[1].kwargs
+    unload_call = mock_client.chat.call_args_list[1].kwargs
+    omen_call = mock_client.chat.call_args_list[2].kwargs
     assert coder_call["model"] == "qwen2.5-coder:7b"
-    assert coder_call["keep_alive"] == 0
+    assert coder_call["keep_alive"] == "5m"
+    assert unload_call["keep_alive"] == 0
     assert omen_call["model"] == "gemma3:4b"
 
     events = get_recent_events(limit=10, db_path=db_file)

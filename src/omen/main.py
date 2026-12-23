@@ -12,13 +12,9 @@ from omen import PROJECT_ROOT as BASE_DIR
 from omen.agents.coder import run_coder
 from omen.agents.router import route_input
 from omen.db.event_bus import (
-    _load_env_file,
-    get_db_path,
-    get_recent_events,
-    get_system_state_summary,
-    init_db,
-    log_event,
+    _load_env_file, get_db_path, get_recent_events, get_system_state_summary, init_db, log_event,
 )
+from omen.db.task_queue import claim_next_task, complete_task, enqueue_task
 from omen.memory.store import append_memory, retrieve_memories
 
 DEFAULT_MODEL = "gemma3:4b"
@@ -88,11 +84,8 @@ def print_history(db_path: Path | None = None, limit: int = 5) -> None:
 
 
 def run_chat(
-    client: Any = None,
-    model: str | None = None,
-    soul_path: Path | None = None,
-    env_path: Path | None = None,
-    db_path: Path | None = None,
+    client: Any = None, model: str | None = None, soul_path: Path | None = None,
+    env_path: Path | None = None, db_path: Path | None = None, tasks_db_path: Path | None = None,
 ) -> None:
     """Run the interactive terminal chat loop until /exit or Ctrl+C."""
     active_model = model or get_model(env_path)
@@ -130,7 +123,17 @@ def run_chat(
             if not payload:
                 print("Usage: /code <task>\n")
                 continue
-            coder_out = run_coder(payload, project_id="omen", client=active_client, db_path=active_db, env_path=env_path)
+            enqueue_task("omen", "coder", payload, priority=5, assigned_machine="yasman", db_path=tasks_db_path, env_path=env_path)
+            claimed = claim_next_task("yasman", db_path=tasks_db_path, env_path=env_path)
+            task_payload = claimed["payload"] if claimed else payload
+            try:
+                coder_out = run_coder(task_payload, project_id="omen", client=active_client, db_path=active_db, env_path=env_path)
+            except Exception:
+                if claimed:
+                    complete_task(claimed["id"], status="failed", db_path=tasks_db_path, env_path=env_path)
+                raise
+            if claimed:
+                complete_task(claimed["id"], status="done", db_path=tasks_db_path, env_path=env_path)
             synth_prompt = f"Task: {payload}\n\nCoder output:\n{coder_out}\n\nPresent this to Manan in your voice, preserving all code."
             reply = send_turn(active_client, active_model, history, synth_prompt)
         else:

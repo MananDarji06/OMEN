@@ -110,7 +110,7 @@ def run_coder(
             model=active_model,
             messages=list(messages),
             tools=CODER_TOOLS,
-            keep_alive=0,
+            keep_alive="5m",
         )
         result = _extract_content(response)
         tool_calls = _extract_tool_calls(response)
@@ -121,6 +121,9 @@ def run_coder(
             name, args = _parse_tool_call(tc)
             tool_output = execute_tool_call(name, args, workspace_root=workspace_root)
             messages.append({"role": "tool", "content": tool_output})
+
+    # Unload the model from VRAM once the tool-calling loop finishes.
+    active_client.chat(model=active_model, messages=[], keep_alive=0)
 
     log_event(
         from_agent="coder",
