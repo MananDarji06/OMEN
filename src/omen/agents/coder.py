@@ -14,7 +14,7 @@ from omen.db.event_bus import get_db_path, init_db, log_event
 from omen.network.yasman_bridge import get_yasman_url
 from omen.tools import CODER_TOOLS, execute_tool_call
 
-DEFAULT_CODER_MODEL = "qwen2.5-coder:7b"
+DEFAULT_CODER_MODEL = "qwen3:8b"
 
 CODER_SYSTEM_PROMPT = (
     "You are Omen's Coder agent. Return clean, working code and concise "

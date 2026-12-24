@@ -57,7 +57,9 @@ def test_run_chat_exits_on_command_and_preserves_history(tmp_path, monkeypatch) 
 
     mock_client = MagicMock()
     mock_client.chat.side_effect = [
+        _fake_response('{"intent": "chat"}'),
         _fake_response("First reply"),
+        _fake_response('{"intent": "chat"}'),
         _fake_response("Second reply"),
     ]
     inputs = iter(["hello", "status?", "/exit"])
@@ -65,7 +67,7 @@ def test_run_chat_exits_on_command_and_preserves_history(tmp_path, monkeypatch) 
 
     chat.run_chat(client=mock_client, soul_path=soul_file, env_path=env_file)
 
-    assert mock_client.chat.call_count == 2
+    assert mock_client.chat.call_count == 4
     sent_messages = mock_client.chat.call_args.kwargs["messages"]
     assert sent_messages[0]["role"] == "system"
     assert sent_messages[0]["content"].startswith("Test soul prompt")

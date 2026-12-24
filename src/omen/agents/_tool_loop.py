@@ -6,6 +6,11 @@ from collections.abc import Callable
 from typing import Any
 
 
+def model_supports_thinking(model: str) -> bool:
+    """Return True if the model supports Ollama thinking mode (qwen3 family)."""
+    return model.strip().lower().startswith("qwen3")
+
+
 def _extract_content(response: Any) -> str:
     """Extract assistant text from either an ollama response object or dict."""
     if isinstance(response, dict):
@@ -44,12 +49,15 @@ def run_tool_loop(
     ]
     result = ""
     for _ in range(max_iterations):
-        response = client.chat(
-            model=model,
-            messages=list(messages),
-            tools=tools,
-            keep_alive="5m",
-        )
+        chat_kwargs: dict[str, Any] = {
+            "model": model,
+            "messages": list(messages),
+            "tools": tools,
+            "keep_alive": "5m",
+        }
+        if model_supports_thinking(model):
+            chat_kwargs["think"] = True
+        response = client.chat(**chat_kwargs)
         result = _extract_content(response)
         tool_calls = _extract_tool_calls(response)
         if not tool_calls:

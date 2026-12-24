@@ -119,7 +119,7 @@ def run_chat(
             print("Remembered in preferences.md.\n" if fact else "Usage: /remember <fact>\n")
             continue
         history[0]["content"] = build_system_prompt(base_soul, db_path=active_db, query=user_input)
-        intent, payload = route_input(user_input)
+        intent, payload = route_input(user_input, client=active_client, model=active_model)
         if intent == "task":
             if not payload:
                 print("Usage: /code <task>\n")

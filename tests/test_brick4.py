@@ -13,7 +13,7 @@ from omen.db.event_bus import get_recent_events
 def test_get_coder_model_reads_env_and_defaults(tmp_path, monkeypatch):
     monkeypatch.delenv("CODER_MODEL", raising=False)
     missing_env = tmp_path / "missing.env"
-    assert get_coder_model(env_path=missing_env) == "qwen2.5-coder:7b"
+    assert get_coder_model(env_path=missing_env) == "qwen3:8b"
 
     custom_env = tmp_path / ".env"
     custom_env.write_text("CODER_MODEL=qwen2.5-coder:3b\n", encoding="utf-8")
@@ -29,14 +29,15 @@ def test_run_coder_passes_keep_alive_zero_and_logs_handoff(tmp_path, monkeypatch
     result = run_coder(
         "Write an add function in Python",
         client=mock_client,
-        model="qwen2.5-coder:7b",
+        model="qwen3:8b",
         db_path=db_file,
     )
 
     assert result == "def add(a, b): return a + b"
     assert mock_client.chat.call_count == 2
     first_kwargs = mock_client.chat.call_args_list[0].kwargs
-    assert first_kwargs["model"] == "qwen2.5-coder:7b"
+    assert first_kwargs["model"] == "qwen3:8b"
+    assert first_kwargs["think"] is True
     assert first_kwargs["keep_alive"] == "5m"
     assert first_kwargs["messages"][0] == {"role": "system", "content": CODER_SYSTEM_PROMPT}
     assert first_kwargs["messages"][1] == {"role": "user", "content": "Write an add function in Python"}
@@ -75,7 +76,7 @@ def test_run_chat_casual_never_triggers_coder(tmp_path, monkeypatch):
 
     chat.run_chat(client=mock_client, model="gemma3:4b", soul_path=soul_file, db_path=db_file)
 
-    assert mock_client.chat.call_count == 1
+    assert mock_client.chat.call_count == 2
     assert "keep_alive" not in mock_client.chat.call_args.kwargs
     events = get_recent_events(limit=10, db_path=db_file)
     assert len(events) == 1
@@ -96,7 +97,7 @@ def test_run_chat_code_command_and_task_trigger_coder(tmp_path, monkeypatch):
     ]
     inputs = iter(["/code write a square function in python", "/exit"])
     monkeypatch.setattr("builtins.input", lambda _: next(inputs))
-    monkeypatch.setenv("CODER_MODEL", "qwen2.5-coder:7b")
+    monkeypatch.setenv("CODER_MODEL", "qwen3:8b")
     monkeypatch.setattr(chat, "run_planner", lambda *a, **kw: "")
 
     chat.run_chat(
@@ -111,7 +112,7 @@ def test_run_chat_code_command_and_task_trigger_coder(tmp_path, monkeypatch):
     coder_call = mock_client.chat.call_args_list[0].kwargs
     unload_call = mock_client.chat.call_args_list[1].kwargs
     omen_call = mock_client.chat.call_args_list[2].kwargs
-    assert coder_call["model"] == "qwen2.5-coder:7b"
+    assert coder_call["model"] == "qwen3:8b"
     assert coder_call["keep_alive"] == "5m"
     assert unload_call["keep_alive"] == 0
     assert omen_call["model"] == "gemma3:4b"

@@ -18,6 +18,8 @@ def test_multi_turn_grounding_refreshes_live_state_and_guardrails(tmp_path, monk
     replies = iter(["No tasks yet.", "Coder finished task-1."])
 
     def fake_chat(*, model, messages, **kwargs):
+        if kwargs.get("format") == "json":
+            return {"message": {"content": '{"intent": "chat"}'}}
         seen_system_prompts.append(messages[0]["content"])
         if len(seen_system_prompts) == 1:
             log_event(

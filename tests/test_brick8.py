@@ -28,7 +28,7 @@ def test_run_tool_loop_isolated():
 
     result = run_tool_loop(
         client=mock_client,
-        model="llama3.2:3b",
+        model="qwen3:8b",
         system_prompt="sys",
         user_task="do ping",
         tools=[{"type": "function", "function": {"name": "ping"}}],
@@ -39,8 +39,10 @@ def test_run_tool_loop_isolated():
     assert seen == [("ping", {"x": 1})]
     assert mock_client.chat.call_count == 3
     assert mock_client.chat.call_args_list[0].kwargs["keep_alive"] == "5m"
+    assert mock_client.chat.call_args_list[0].kwargs["think"] is True
     assert mock_client.chat.call_args_list[1].kwargs["keep_alive"] == "5m"
-    assert mock_client.chat.call_args_list[2].kwargs == {"model": "llama3.2:3b", "messages": [], "keep_alive": 0}
+    assert mock_client.chat.call_args_list[1].kwargs["think"] is True
+    assert mock_client.chat.call_args_list[2].kwargs == {"model": "qwen3:8b", "messages": [], "keep_alive": 0}
     tool_msgs = [m for m in mock_client.chat.call_args_list[1].kwargs["messages"] if m["role"] == "tool"]
     assert tool_msgs == [{"role": "tool", "content": "pong:1"}]
 
