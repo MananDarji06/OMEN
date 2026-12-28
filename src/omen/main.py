@@ -104,7 +104,7 @@ def run_chat(client: Any = None, model: str | None = None, soul_path: Path | Non
                 append_memory("preferences", fact, **mem_kw)
             print("Remembered in preferences.md.\n" if fact else "Usage: /remember <fact>\n")
             continue
-        history[0]["content"] = build_system_prompt(base_soul, db_path=active_db, query=user_input)
+        history[0]["content"] = build_system_prompt(base_soul, db_path=active_db, query=user_input, **mem_kw)
         intent, payload = route_input(user_input, client=active_client, model=active_model)
         if intent == "task":
             if not payload:
@@ -133,7 +133,9 @@ def run_chat(client: Any = None, model: str | None = None, soul_path: Path | Non
                     conflict_notes.append(note)
             body = "\n\n".join(f"Task: {tp}\nCoder output:\n{out}" for tp, out in outputs) if outputs else f"Task: {payload}\nCoder output:\n{run_coder(payload, project_id='omen', client=active_client, db_path=active_db, env_path=env_path)}"
             conflict_block = ("\n\n[CONFLICT NOTICE]\n" + "\n".join(conflict_notes)) if conflict_notes else ""
-            reply = send_turn(active_client, active_model, history, f"{body}{conflict_block}\n\nPresent this to Manan in your voice, preserving all code.")
+            guardian_report = run_guardian(project_id="omen", db_path=active_db, tasks_db_path=tasks_db_path, env_path=env_path, auto_remediate=False)
+            guardian_block = "" if guardian_report.startswith("Guardian clean") else f"\n\n[GUARDIAN REPORT]\n{guardian_report}"
+            reply = send_turn(active_client, active_model, history, f"{body}{conflict_block}{guardian_block}\n\nPresent this to Manan in your voice, preserving all code.")
         else:
             reply = send_turn(active_client, active_model, history, user_input)
         log_event(from_agent="user", to_agent="omen", completed=user_input, handing_off=reply, status="done", project_id="omen", db_path=active_db)

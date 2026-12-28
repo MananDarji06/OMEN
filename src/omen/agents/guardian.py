@@ -55,6 +55,7 @@ def run_guardian(
     env_path: Path | None = None,
     repo_dir: Path | str | None = None,
     agents_path: Path | str | None = None,
+    auto_remediate: bool = True,
 ) -> str:
     """Run deterministic Guardian checks, log findings, and update AGENTS.md."""
     active_db = init_db(db_path if db_path is not None else get_db_path(env_path))
@@ -96,11 +97,12 @@ def run_guardian(
             project_id=project_id,
             db_path=active_db,
         )
-        update_protected_file(
-            target_agents,
-            f"- [Guardian] {finding}",
-            reason="guardian finding",
-            repo_dir=active_repo,
-        )
+        if auto_remediate:
+            update_protected_file(
+                target_agents,
+                f"- [Guardian] {finding}",
+                reason="guardian finding",
+                repo_dir=active_repo,
+            )
 
     return f"Guardian flagged {len(findings)} finding(s):\n" + "\n".join(f"- {f}" for f in findings)

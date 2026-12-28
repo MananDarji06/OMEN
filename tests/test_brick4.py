@@ -122,5 +122,6 @@ def test_run_chat_code_command_and_task_trigger_coder(tmp_path, monkeypatch):
     assert edges == [
         ("omen", "coder", "in_progress"),
         ("coder", "omen", "done"),
+        ("guardian", "omen", "done"),
         ("user", "omen", "done"),
     ]

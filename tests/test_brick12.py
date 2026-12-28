@@ -32,6 +32,7 @@ def test_real_detect_conflicts_no_snowball_across_sequential_tasks(tmp_path, mon
 
     monkeypatch.setattr(chat, "run_planner", lambda *a, **kw: "planned")
     monkeypatch.setattr(chat, "run_coder", fake_coder)
+    monkeypatch.setattr(chat, "run_guardian", lambda *a, **kw: "Guardian clean: 0 unresolved conflicts.")
 
     mock_client = MagicMock()
     mock_client.chat.return_value = {"message": {"content": "Summary reply."}}
