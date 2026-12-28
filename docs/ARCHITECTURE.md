@@ -42,7 +42,7 @@ Omen itself is a lightweight orchestrator that lives on the always-on Spare Lapt
 | Layer | Technology | Role | Advantages | Limitations |
 | --- | --- | --- | --- | --- |
 | Local inference | Ollama | Serves quantized models on YasMan and the spare laptop | Free, simple API, auto GPU/CPU offload, `keep_alive` controls lazy-load/unload | Smaller model catalog than raw vLLM; limited multi-GPU support |
-| Orchestration | LangGraph | Builds Omen's routing graph and agent handoffs | Explicit state machine, handles conditional branching well, Python-native | Steeper learning curve than plain scripts |
+| Orchestration | Hand-rolled (`main.py` + `_tool_loop.py`) | Drives Omen's routing, planning, and agent tool loops | Full control, zero framework overhead, easy to debug | Custom loop code to maintain |
 | Message bus | Redis (or SQLite fallback) | Agents report handoffs here; Omen subscribes | Redis: fast pub/sub. SQLite: zero extra service, simplest to start | Redis needs a running service; SQLite has no native pub/sub (needs polling) |
 | Long-term memory | ChromaDB | Vector store for Omen's memory and project context | Local-first, simple API, strong LangChain integration | Not built for huge scale; single-machine by default |
 | Task queue | SQLite-backed custom queue | Tracks pending and priority-weighted tasks across projects | Simple to reason about; priority logic is easy to add | No built-in distributed features (not needed at this scale) |
@@ -58,13 +58,15 @@ Omen itself is a lightweight orchestrator that lives on the always-on Spare Lapt
 | OS automation | pywinauto, AutoHotkey | Opens and controls apps on Windows | Deep Windows integration | Windows-only; can break across app UI updates |
 | Android trigger | Tasker + AutoVoice | Handles the "Hey Google → Omen" handoff | No app development needed, flexible | One-time paid app (~$5); some battery/permission friction on newer Android |
 
+**Orchestration note:** LangGraph was evaluated and dropped in favor of the hand-rolled `main.py` and `_tool_loop.py` approach. Keeping orchestration in plain Python gives us full control over VRAM `keep_alive` lifecycles, SQLite handoffs, and error handling without an unnecessary rewrite — LangGraph adds no reasoning on its own and is just a graph wiring library.
+
 ## Agent-to-Model Assignments
 
 Each agent is a separate model instance with its own toolbelt, loaded only when Omen assigns it a task. Omen itself stays always-on since it only routes and reasons, never generates heavy output.
 
 | Agent | Model | Quantization | Footprint | Machine | Load behavior |
 | --- | --- | --- | --- | --- | --- |
-| Omen (orchestrator) | Llama 3.2 3B | Q4 | ~2 GB | Spare laptop (CPU) | Always loaded |
+| Omen (orchestrator) | Gemma 3 4B (`gemma3:4b`) | Q4 | ~3.4 GB | Spare laptop (CPU) | Always loaded |
 | Planner | Llama 3.2 3B | Q4 | ~2 GB | Spare laptop (CPU) | Always loaded (shares Omen's instance or a sibling) |
 | Researcher | Llama 3.2 3B or Qwen 2.5 3B | Q4 | ~2 GB | Spare laptop (CPU) | Lazy-loaded; mostly I/O-bound, so CPU speed is not the bottleneck |
 | Guardian | Llama 3.2 3B or Qwen 2.5 3B | Q4 | ~2 GB | Spare laptop (CPU) | Always loaded — continuous security/reliability monitoring |
@@ -73,6 +75,8 @@ Each agent is a separate model instance with its own toolbelt, loaded only when 
 | Generator | Stable Diffusion/FLUX (image), AnimateDiff (video) | fp16/Q8 | ~4–6 GB | YasMan (GPU) | Lazy-loaded; one modality at a time given the 6 GB ceiling |
 
 Ollama's `keep_alive` setting controls the lazy-load behavior: set it low (or `0`) for agents that should unload immediately after a task, so only one GPU-bound agent occupies YasMan's 6 GB at a time.
+
+*Note:* `gemma3:4b` cannot do native tool-calling, so Omen's own intent classification uses constrained JSON output (`format="json"`), never the `tools=` mechanism.
 
 ## Data and Memory Architecture
 

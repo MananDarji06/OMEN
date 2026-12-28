@@ -13,11 +13,10 @@ from omen.agents.coder import run_coder
 from omen.agents.guardian import run_guardian
 from omen.agents.planner import run_planner
 from omen.agents.router import route_input
-from omen.db.event_bus import (
-    _load_env_file, get_db_path, get_recent_events, get_system_state_summary, init_db, log_event,
-)
-from omen.db.task_queue import claim_next_task, complete_task, enqueue_task
+from omen.db.event_bus import _load_env_file, detect_conflicts, get_db_path, get_recent_events, get_system_state_summary, init_db, log_event
+from omen.db.task_queue import claim_next_task, complete_task
 from omen.memory.store import append_memory, retrieve_memories
+from omen.network.yasman_bridge import ensure_yasman_awake
 
 DEFAULT_MODEL = "gemma3:4b"
 
@@ -73,18 +72,12 @@ def load_history(soul_path: Path | None = None, db_path: Path | None = None, lim
 def print_history(db_path: Path | None = None, limit: int = 5) -> None:
     """Print the last `limit` logged events from events.db."""
     events = get_recent_events(limit=limit, db_path=db_path)
-    if not events:
-        print("No events logged yet.\n")
-        return
     for e in reversed(events):
         print(f"[{e['id']}] {e['timestamp']} | {e['from_agent']} -> {e['to_agent']} ({e['status']}) | {e['completed']}")
-    print()
+    print("" if events else "No events logged yet.\n")
 
 
-def run_chat(
-    client: Any = None, model: str | None = None, soul_path: Path | None = None,
-    env_path: Path | None = None, db_path: Path | None = None, tasks_db_path: Path | None = None,
-) -> None:
+def run_chat(client: Any = None, model: str | None = None, soul_path: Path | None = None, env_path: Path | None = None, db_path: Path | None = None, tasks_db_path: Path | None = None) -> None:
     """Run the interactive terminal chat loop until /exit or Ctrl+C."""
     active_model = model or get_model(env_path)
     active_db = init_db(db_path if db_path is not None else get_db_path(env_path))
@@ -124,8 +117,11 @@ def run_chat(
             if not payload:
                 print("Usage: /code <task>\n")
                 continue
+            if client is None and not ensure_yasman_awake(env_path=env_path):
+                print("Omen: YasMan isn't responding, is it powered on and on the network?\n")
+                continue
             run_planner(payload, project_id="omen", client=active_client, db_path=active_db, env_path=env_path, tasks_db_path=tasks_db_path)
-            outputs: list[tuple[str, str]] = []
+            outputs, conflict_notes = [], []
             while (claimed := claim_next_task("yasman", agent_required="coder", db_path=tasks_db_path, env_path=env_path)) is not None:
                 task_payload = claimed["payload"]
                 try:
@@ -135,8 +131,13 @@ def run_chat(
                     raise
                 complete_task(claimed["id"], status="done", db_path=tasks_db_path, env_path=env_path)
                 outputs.append((task_payload, coder_out))
+                if conflicts := detect_conflicts(project_id="omen", db_path=active_db):
+                    note = f"{len(conflicts)} conflict(s) detected after task #{claimed['id']}"
+                    log_event(from_agent="omen", to_agent="omen", completed=task_payload, handing_off=note, next_task="Review conflict", status="conflict", project_id="omen", db_path=active_db)
+                    conflict_notes.append(note)
             body = "\n\n".join(f"Task: {tp}\nCoder output:\n{out}" for tp, out in outputs) if outputs else f"Task: {payload}\nCoder output:\n{run_coder(payload, project_id='omen', client=active_client, db_path=active_db, env_path=env_path)}"
-            reply = send_turn(active_client, active_model, history, f"{body}\n\nPresent this to Manan in your voice, preserving all code.")
+            conflict_block = ("\n\n[CONFLICT NOTICE]\n" + "\n".join(conflict_notes)) if conflict_notes else ""
+            reply = send_turn(active_client, active_model, history, f"{body}{conflict_block}\n\nPresent this to Manan in your voice, preserving all code.")
         else:
             reply = send_turn(active_client, active_model, history, user_input)
         log_event(from_agent="user", to_agent="omen", completed=user_input, handing_off=reply, status="done", project_id="omen", db_path=active_db)

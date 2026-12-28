@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import socket
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -76,3 +77,20 @@ def check_yasman_health(
             return getattr(resp, "status", 200) == 200
     except (urllib.error.URLError, OSError, TimeoutError, ValueError):
         return False
+
+
+def ensure_yasman_awake(
+    env_path: Path | None = None,
+    timeout_seconds: float = 30.0,
+    poll_interval: float = 2.0,
+) -> bool:
+    """Return True if YasMan is healthy; otherwise send WoL and poll until timeout."""
+    if check_yasman_health(env_path=env_path):
+        return True
+    wake_yasman(env_path=env_path)
+    deadline = time.monotonic() + timeout_seconds
+    while time.monotonic() < deadline:
+        time.sleep(poll_interval)
+        if check_yasman_health(env_path=env_path):
+            return True
+    return False
