@@ -18,8 +18,9 @@ MAX_SUBTASKS = 5
 
 PLANNER_SYSTEM_PROMPT = (
     "You are Omen's Planner agent. Break the incoming task into 1-5 concrete, "
-    "independently-codeable subtasks for Coder. Call enqueue_subtask once per subtask "
-    "(never more than 5). Once all subtasks are enqueued, reply with a brief summary."
+    "independently-executable subtasks and pick the right agent ('coder' or 'analyst') "
+    "for each. Call enqueue_subtask once per subtask (never more than 5). "
+    "Once all subtasks are enqueued, reply with a brief summary."
 )
 
 PLANNER_TOOLS: list[dict[str, Any]] = [
@@ -27,12 +28,21 @@ PLANNER_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "enqueue_subtask",
-            "description": "Enqueue one concrete coding subtask for Coder on YasMan.",
+            "description": "Enqueue one concrete subtask for Coder or Analyst on YasMan.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "payload": {"type": "string", "description": "Concrete coding subtask."},
+                    "payload": {"type": "string", "description": "Concrete subtask."},
                     "priority": {"type": "integer", "description": "Priority 1-10 (default 5)."},
+                    "agent": {
+                        "type": "string",
+                        "enum": ["coder", "analyst"],
+                        "description": (
+                            "Which agent handles this subtask: coder for writing/editing code or files, "
+                            "analyst for data analysis, computation, or verifying a result by running code "
+                            "without editing the repo."
+                        ),
+                    },
                 },
                 "required": ["payload"],
             },
@@ -96,9 +106,12 @@ def run_planner(
         if not subtask_payload:
             return "Error: Subtask payload must not be empty."
         priority = int(args.get("priority", 5))
+        agent = str(args.get("agent") or "coder").strip().lower()
+        if agent not in ("coder", "analyst"):
+            agent = "coder"
         task_id = enqueue_task(
             project_id,
-            "coder",
+            agent,
             subtask_payload,
             priority=priority,
             assigned_machine="yasman",
@@ -106,7 +119,7 @@ def run_planner(
             env_path=env_path,
         )
         enqueued_count += 1
-        return f"Enqueued subtask #{task_id} (priority={priority})"
+        return f"Enqueued {agent} subtask #{task_id} (priority={priority})"
 
     result = run_tool_loop(
         client=active_client,

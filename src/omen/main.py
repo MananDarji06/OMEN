@@ -9,6 +9,7 @@ from typing import Any
 import ollama
 
 from omen import PROJECT_ROOT as BASE_DIR
+from omen.agents.analyst import run_analyst
 from omen.agents.coder import run_coder
 from omen.agents.guardian import run_guardian
 from omen.agents.planner import run_planner
@@ -115,23 +116,25 @@ def run_chat(client: Any = None, model: str | None = None, soul_path: Path | Non
                 continue
             run_planner(payload, project_id="omen", client=active_client, db_path=active_db, env_path=env_path, tasks_db_path=tasks_db_path)
             outputs, conflict_notes = [], []
-            while (claimed := claim_next_task("yasman", agent_required="coder", db_path=tasks_db_path, env_path=env_path)) is not None:
+            while (claimed := claim_next_task("yasman", agent_required=None, db_path=tasks_db_path, env_path=env_path)) is not None:
                 task_payload = claimed["payload"]
+                agent = claimed.get("agent_required") or "coder"
+                runner = run_analyst if agent == "analyst" else run_coder
                 try:
-                    coder_out = run_coder(task_payload, project_id="omen", client=active_client, db_path=active_db, env_path=env_path)
+                    coder_out = runner(task_payload, project_id="omen", client=active_client, db_path=active_db, env_path=env_path)
                 except Exception as exc:
                     complete_task(claimed["id"], status="failed", db_path=tasks_db_path, env_path=env_path)
                     append_memory("projects", f"Task: {task_payload}\nOutcome: FAILED ({str(exc)[:200]})", **mem_kw)
                     raise
                 complete_task(claimed["id"], status="done", db_path=tasks_db_path, env_path=env_path)
                 append_memory("projects", f"Task: {task_payload}\nOutcome: {coder_out[:300]}", **mem_kw)
-                outputs.append((task_payload, coder_out))
+                outputs.append(("Analyst" if agent == "analyst" else "Coder", task_payload, coder_out))
                 if conflicts := detect_conflicts(project_id="omen", db_path=active_db, since_event_id=last_conflict_id):
                     last_conflict_id = max(c["id"] for c in conflicts)
                     note = f"{len(conflicts)} conflict(s) detected after task #{claimed['id']}"
                     log_event(from_agent="omen", to_agent="omen", completed=task_payload, handing_off=note, next_task="Review conflict", status="conflict_notice", project_id="omen", db_path=active_db)
                     conflict_notes.append(note)
-            body = "\n\n".join(f"Task: {tp}\nCoder output:\n{out}" for tp, out in outputs) if outputs else f"Task: {payload}\nCoder output:\n{run_coder(payload, project_id='omen', client=active_client, db_path=active_db, env_path=env_path)}"
+            body = "\n\n".join(f"Task: {tp}\n{lbl} output:\n{out}" for lbl, tp, out in outputs) if outputs else f"Task: {payload}\nCoder output:\n{run_coder(payload, project_id='omen', client=active_client, db_path=active_db, env_path=env_path)}"
             conflict_block = ("\n\n[CONFLICT NOTICE]\n" + "\n".join(conflict_notes)) if conflict_notes else ""
             guardian_report = run_guardian(project_id="omen", db_path=active_db, tasks_db_path=tasks_db_path, env_path=env_path, auto_remediate=False)
             guardian_block = "" if guardian_report.startswith("Guardian clean") else f"\n\n[GUARDIAN REPORT]\n{guardian_report}"
