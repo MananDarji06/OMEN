@@ -12,7 +12,7 @@ from typing import Any
 from omen import PROJECT_ROOT as BASE_DIR
 
 DEFAULT_DB_PATH = Path("data/events.db")
-VALID_STATUSES = ("in_progress", "done", "waiting", "conflict")
+VALID_STATUSES = ("in_progress", "done", "waiting", "conflict", "conflict_notice")
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS events (
@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS events (
     completed TEXT NOT NULL,
     handing_off TEXT NOT NULL,
     next_task TEXT NOT NULL,
-    status TEXT NOT NULL CHECK (status IN ('in_progress', 'done', 'waiting', 'conflict'))
+    status TEXT NOT NULL CHECK (status IN ('in_progress', 'done', 'waiting', 'conflict', 'conflict_notice'))
 );
 """
 
@@ -60,39 +60,39 @@ def get_connection(db_path: Path | str | None = None) -> sqlite3.Connection:
     return conn
 
 
+def _ensure_schema(conn: sqlite3.Connection) -> None:
+    """Create events table or migrate CHECK constraint to include conflict_notice."""
+    conn.executescript(_SCHEMA_SQL)
+    row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='events'").fetchone()
+    if row and "conflict_notice" not in (row["sql"] or ""):
+        conn.executescript(
+            _SCHEMA_SQL.replace("IF NOT EXISTS events", "events_new")
+            + "INSERT INTO events_new SELECT * FROM events; DROP TABLE events; ALTER TABLE events_new RENAME TO events;"
+        )
+
+
 def init_db(db_path: Path | str | None = None) -> Path:
     """Initialize the events database and return its resolved Path."""
     path = Path(db_path) if db_path is not None else get_db_path()
     with closing(get_connection(path)) as conn:
-        conn.executescript(_SCHEMA_SQL)
+        _ensure_schema(conn)
         conn.commit()
     return path
 
 
 def log_event(
-    from_agent: str,
-    to_agent: str,
-    completed: str = "",
-    handing_off: str = "",
-    next_task: str = "",
-    status: str = "done",
-    project_id: str = "omen",
-    db_path: Path | str | None = None,
-    timestamp: str | None = None,
+    from_agent: str, to_agent: str, completed: str = "", handing_off: str = "",
+    next_task: str = "", status: str = "done", project_id: str = "omen",
+    db_path: Path | str | None = None, timestamp: str | None = None,
 ) -> int:
     """Insert an event row into events.db and return its new row id."""
     if status not in VALID_STATUSES:
         raise ValueError(f"Invalid status {status!r}; expected one of {VALID_STATUSES}")
     ts = timestamp or datetime.now(timezone.utc).isoformat(timespec="seconds")
     with closing(get_connection(db_path)) as conn:
-        conn.executescript(_SCHEMA_SQL)
+        _ensure_schema(conn)
         cursor = conn.execute(
-            """
-            INSERT INTO events (
-                timestamp, project_id, from_agent, to_agent,
-                completed, handing_off, next_task, status
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """,
+            "INSERT INTO events (timestamp, project_id, from_agent, to_agent, completed, handing_off, next_task, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (ts, project_id, from_agent, to_agent, completed, handing_off, next_task, status),
         )
         conn.commit()
@@ -115,16 +115,24 @@ def get_recent_events(
         return [dict(row) for row in rows]
 
 
-def detect_conflicts(project_id: str | None = None, db_path: Path | str | None = None) -> list[dict[str, Any]]:
-    """Return all events currently marked with status='conflict' (newest first)."""
+def detect_conflicts(
+    project_id: str | None = None,
+    db_path: Path | str | None = None,
+    since_event_id: int | None = None,
+) -> list[dict[str, Any]]:
+    """Return events marked with status='conflict' (newest first), optionally after `since_event_id`."""
+    clauses = ["status = 'conflict'"]
+    params: list[Any] = []
+    if project_id is not None:
+        clauses.append("project_id = ?")
+        params.append(project_id)
+    if since_event_id is not None:
+        clauses.append("id > ?")
+        params.append(since_event_id)
+    sql = f"SELECT * FROM events WHERE {' AND '.join(clauses)} ORDER BY id DESC"
     with closing(get_connection(db_path)) as conn:
-        conn.executescript(_SCHEMA_SQL)
-        rows = (
-            conn.execute("SELECT * FROM events WHERE status = 'conflict' AND project_id = ? ORDER BY id DESC", (project_id,)).fetchall()
-            if project_id is not None
-            else conn.execute("SELECT * FROM events WHERE status = 'conflict' ORDER BY id DESC").fetchall()
-        )
-        return [dict(row) for row in rows]
+        _ensure_schema(conn)
+        return [dict(row) for row in conn.execute(sql, params).fetchall()]
 
 
 def get_system_state_summary(db_path: Path | str | None = None, limit: int = 5) -> str:

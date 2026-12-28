@@ -36,7 +36,7 @@ def test_conflict_detection_logs_and_reaches_synthesis_prompt(tmp_path, monkeypa
     synth_prompt = mock_client.chat.call_args.kwargs["messages"][-2]["content"]
     assert "[CONFLICT NOTICE]" in synth_prompt
     assert "conflict(s) detected" in synth_prompt
-    conflicts = [e for e in get_recent_events(limit=10, db_path=events_db) if e["status"] == "conflict"]
+    conflicts = [e for e in get_recent_events(limit=10, db_path=events_db) if e["status"] == "conflict_notice"]
     assert len(conflicts) == 1
 
 

@@ -83,7 +83,7 @@ def run_chat(client: Any = None, model: str | None = None, soul_path: Path | Non
     active_db = init_db(db_path if db_path is not None else get_db_path(env_path))
     history = load_history(soul_path=soul_path, db_path=active_db)
     active_client = client if client is not None else ollama.Client()
-    base_soul = history[0]["content"]
+    base_soul, last_conflict_id = history[0]["content"], None
 
     print(f"Omen online ({active_model}). Type /code <task>, /remember <fact>, /history, /guardian, or /exit.\n")
     while True:
@@ -131,9 +131,10 @@ def run_chat(client: Any = None, model: str | None = None, soul_path: Path | Non
                     raise
                 complete_task(claimed["id"], status="done", db_path=tasks_db_path, env_path=env_path)
                 outputs.append((task_payload, coder_out))
-                if conflicts := detect_conflicts(project_id="omen", db_path=active_db):
+                if conflicts := detect_conflicts(project_id="omen", db_path=active_db, since_event_id=last_conflict_id):
+                    last_conflict_id = max(c["id"] for c in conflicts)
                     note = f"{len(conflicts)} conflict(s) detected after task #{claimed['id']}"
-                    log_event(from_agent="omen", to_agent="omen", completed=task_payload, handing_off=note, next_task="Review conflict", status="conflict", project_id="omen", db_path=active_db)
+                    log_event(from_agent="omen", to_agent="omen", completed=task_payload, handing_off=note, next_task="Review conflict", status="conflict_notice", project_id="omen", db_path=active_db)
                     conflict_notes.append(note)
             body = "\n\n".join(f"Task: {tp}\nCoder output:\n{out}" for tp, out in outputs) if outputs else f"Task: {payload}\nCoder output:\n{run_coder(payload, project_id='omen', client=active_client, db_path=active_db, env_path=env_path)}"
             conflict_block = ("\n\n[CONFLICT NOTICE]\n" + "\n".join(conflict_notes)) if conflict_notes else ""
