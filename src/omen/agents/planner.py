@@ -18,7 +18,7 @@ MAX_SUBTASKS = 5
 
 PLANNER_SYSTEM_PROMPT = (
     "You are Omen's Planner agent. Break the incoming task into 1-5 concrete, "
-    "independently-executable subtasks and pick the right agent ('coder' or 'analyst') "
+    "independently-executable subtasks and pick the right agent ('coder', 'analyst', or 'researcher') "
     "for each. Call enqueue_subtask once per subtask (never more than 5). "
     "Once all subtasks are enqueued, reply with a brief summary."
 )
@@ -28,7 +28,7 @@ PLANNER_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "enqueue_subtask",
-            "description": "Enqueue one concrete subtask for Coder or Analyst on YasMan.",
+            "description": "Enqueue one concrete subtask for Coder, Analyst, or Researcher on YasMan.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -36,11 +36,11 @@ PLANNER_TOOLS: list[dict[str, Any]] = [
                     "priority": {"type": "integer", "description": "Priority 1-10 (default 5)."},
                     "agent": {
                         "type": "string",
-                        "enum": ["coder", "analyst"],
+                        "enum": ["coder", "analyst", "researcher"],
                         "description": (
                             "Which agent handles this subtask: coder for writing/editing code or files, "
-                            "analyst for data analysis, computation, or verifying a result by running code "
-                            "without editing the repo."
+                            "analyst for data analysis/computation without editing the repo, or "
+                            "researcher for web research and environment/tool evaluation."
                         ),
                     },
                 },
@@ -107,7 +107,7 @@ def run_planner(
             return "Error: Subtask payload must not be empty."
         priority = int(args.get("priority", 5))
         agent = str(args.get("agent") or "coder").strip().lower()
-        if agent not in ("coder", "analyst"):
+        if agent not in ("coder", "analyst", "researcher"):
             agent = "coder"
         task_id = enqueue_task(
             project_id,

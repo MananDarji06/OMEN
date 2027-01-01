@@ -22,3 +22,9 @@ Build in order; do not skip ahead or build future bricks prematurely:
 - Keep Python modules small and modular (**< 150 lines** per file).
 - Make surgical edits to existing files instead of rewriting working files.
 - Write and pass a `pytest` test for each Brick before marking it done in `STATE.md`.
+
+## 5. Scheduled Headless Research (Windows Task Scheduler)
+- Run daily at `09:00` via Windows Task Scheduler (one-time manual registration):
+  ```powershell
+  schtasks /create /tn "OMEN-Headless-Research" /tr "C:\Users\darji\OneDrive\Desktop\OMEN\.venv\Scripts\python.exe C:\Users\darji\OneDrive\Desktop\OMEN\scripts\run_headless_task.py --mode research" /sc daily /st 09:00 /f
+  ```

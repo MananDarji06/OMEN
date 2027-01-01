@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from omen import PROJECT_ROOT
+from omen.tools.git_ops import GIT_TOOLS, execute_git_tool
 
 PROTECTED_NAMES = {"agents.md", "soul.md", ".env"}
 
@@ -50,8 +51,8 @@ CODER_TOOLS: list[dict[str, Any]] = [
             },
         },
     },
+    *GIT_TOOLS,
 ]
-
 
 def _resolve_safe_path(raw_path: str, workspace_root: Path | None = None) -> Path:
     """Resolve `raw_path` within `workspace_root`, rejecting path traversal."""
@@ -80,8 +81,6 @@ def _is_protected_path(target: Path, root: Path) -> bool:
         or ".git" in rel_parts
         or "rules" in rel_parts
     )
-
-
 def read_file(path: str, workspace_root: Path | None = None) -> str:
     """Read a workspace file and return its contents or an error message."""
     try:
@@ -94,8 +93,6 @@ def read_file(path: str, workspace_root: Path | None = None) -> str:
         return target.read_text(encoding="utf-8")
     except Exception as exc:
         return f"Error reading '{path}': {exc}"
-
-
 def write_file(path: str, content: str, workspace_root: Path | None = None) -> str:
     """Write content to a non-protected workspace file."""
     try:
@@ -145,4 +142,6 @@ def execute_tool_call(
         return write_file(args.get("path", ""), args.get("content", ""), workspace_root=workspace_root)
     if name == "list_files":
         return list_files(args.get("path", "."), workspace_root=workspace_root)
+    if name in ("git_diff", "git_log", "git_status"):
+        return execute_git_tool(name, args, workspace_root=workspace_root)
     return f"Error: Unknown tool '{name}'"

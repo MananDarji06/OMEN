@@ -12,7 +12,7 @@ from typing import Any
 from omen import PROJECT_ROOT as BASE_DIR
 
 DEFAULT_DB_PATH = Path("data/events.db")
-VALID_STATUSES = ("in_progress", "done", "waiting", "conflict", "conflict_notice")
+VALID_STATUSES = ("in_progress", "done", "waiting", "conflict", "conflict_notice", "shell_exec")
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS events (
@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS events (
     completed TEXT NOT NULL,
     handing_off TEXT NOT NULL,
     next_task TEXT NOT NULL,
-    status TEXT NOT NULL CHECK (status IN ('in_progress', 'done', 'waiting', 'conflict', 'conflict_notice'))
+    status TEXT NOT NULL CHECK (status IN ('in_progress', 'done', 'waiting', 'conflict', 'conflict_notice', 'shell_exec'))
 );
 """
 
@@ -64,7 +64,7 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
     """Create events table or migrate CHECK constraint to include conflict_notice."""
     conn.executescript(_SCHEMA_SQL)
     row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='events'").fetchone()
-    if row and "conflict_notice" not in (row["sql"] or ""):
+    if row and "shell_exec" not in (row["sql"] or ""):
         conn.executescript(
             _SCHEMA_SQL.replace("IF NOT EXISTS events", "events_new")
             + "INSERT INTO events_new SELECT * FROM events; DROP TABLE events; ALTER TABLE events_new RENAME TO events;"

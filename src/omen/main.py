@@ -13,6 +13,7 @@ from omen.agents.analyst import run_analyst
 from omen.agents.coder import run_coder
 from omen.agents.guardian import run_guardian
 from omen.agents.planner import run_planner
+from omen.agents.researcher import run_researcher
 from omen.agents.router import route_input
 from omen.db.event_bus import _load_env_file, detect_conflicts, get_db_path, get_recent_events, get_system_state_summary, init_db, log_event
 from omen.db.task_queue import claim_next_task, complete_task
@@ -20,7 +21,6 @@ from omen.memory.store import append_memory, retrieve_memories
 from omen.network.yasman_bridge import ensure_yasman_awake
 
 DEFAULT_MODEL = "gemma3:4b"
-
 
 def load_env(env_path: Path | None = None) -> None:
     """Load key=value pairs from a .env file into os.environ if unset."""
@@ -119,7 +119,7 @@ def run_chat(client: Any = None, model: str | None = None, soul_path: Path | Non
             while (claimed := claim_next_task("yasman", agent_required=None, db_path=tasks_db_path, env_path=env_path)) is not None:
                 task_payload = claimed["payload"]
                 agent = claimed.get("agent_required") or "coder"
-                runner = run_analyst if agent == "analyst" else run_coder
+                label, runner = {"analyst": ("Analyst", run_analyst), "researcher": ("Researcher", run_researcher)}.get(agent, ("Coder", run_coder))
                 try:
                     coder_out = runner(task_payload, project_id="omen", client=active_client, db_path=active_db, env_path=env_path)
                 except Exception as exc:
@@ -128,7 +128,7 @@ def run_chat(client: Any = None, model: str | None = None, soul_path: Path | Non
                     raise
                 complete_task(claimed["id"], status="done", db_path=tasks_db_path, env_path=env_path)
                 append_memory("projects", f"Task: {task_payload}\nOutcome: {coder_out[:300]}", **mem_kw)
-                outputs.append(("Analyst" if agent == "analyst" else "Coder", task_payload, coder_out))
+                outputs.append((label, task_payload, coder_out))
                 if conflicts := detect_conflicts(project_id="omen", db_path=active_db, since_event_id=last_conflict_id):
                     last_conflict_id = max(c["id"] for c in conflicts)
                     note = f"{len(conflicts)} conflict(s) detected after task #{claimed['id']}"
