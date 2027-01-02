@@ -7,6 +7,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
 from omen.agents.researcher import RESEARCH_PROMPT, run_researcher
 from omen.db.event_bus import get_db_path, init_db, log_event
 from omen.memory.store import append_memory

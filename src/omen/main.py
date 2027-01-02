@@ -12,48 +12,37 @@ from omen import PROJECT_ROOT as BASE_DIR
 from omen.agents.analyst import run_analyst
 from omen.agents.coder import run_coder
 from omen.agents.guardian import run_guardian
+from omen.agents.omen import (
+    DEFAULT_OMEN_MODEL,
+    _extract_content,
+    build_chat_reply,
+    build_system_prompt,
+    load_soul,
+    send_turn,
+    synthesize_task_reply,
+)
 from omen.agents.planner import run_planner
 from omen.agents.researcher import run_researcher
 from omen.agents.router import route_input
-from omen.db.event_bus import _load_env_file, detect_conflicts, get_db_path, get_recent_events, get_system_state_summary, init_db, log_event
+from omen.db.event_bus import _load_env_file, detect_conflicts, get_db_path, get_recent_events, init_db, log_event
 from omen.db.task_queue import claim_next_task, complete_task
-from omen.memory.store import append_memory, retrieve_memories
+from omen.memory.store import append_memory
 from omen.network.yasman_bridge import ensure_yasman_awake
 
-DEFAULT_MODEL = "gemma3:4b"
+DEFAULT_MODEL = DEFAULT_OMEN_MODEL
+
 
 def load_env(env_path: Path | None = None) -> None:
     """Load key=value pairs from a .env file into os.environ if unset."""
     _load_env_file(env_path)
 
+
 def get_model(env_path: Path | None = None) -> str:
-    """Return the configured OMEN_MODEL or fall back to DEFAULT_MODEL."""
+    """Return the configured OMEN_MODEL or fall back to DEFAULT_OMEN_MODEL."""
     load_env(env_path)
-    return os.environ.get("OMEN_MODEL", "").strip() or DEFAULT_MODEL
+    return os.environ.get("OMEN_MODEL", "").strip() or DEFAULT_OMEN_MODEL
 
-def load_soul(soul_path: Path | None = None) -> str:
-    """Read Omen's system prompt from soul.md."""
-    return (soul_path or (BASE_DIR / "prompts" / "soul.md")).read_text(encoding="utf-8").strip()
 
-def _extract_content(response: Any) -> str:
-    """Extract assistant text from either an ollama response object or dict."""
-    return response["message"]["content"] if isinstance(response, dict) else response.message.content
-
-def send_turn(client: Any, model: str, history: list[dict[str, str]], user_text: str) -> str:
-    """Append a user turn, call Ollama chat, append assistant reply, and return it."""
-    history.append({"role": "user", "content": user_text})
-    reply = _extract_content(client.chat(model=model, messages=history))
-    history.append({"role": "assistant", "content": reply})
-    return reply
-def build_system_prompt(base_soul: str, db_path: Path | None = None, query: str = "", docs_dir: Path | None = None, chroma_dir: Path | None = None) -> str:
-    """Attach [LIVE SYSTEM STATE] and relevant memories to Omen's system prompt."""
-    state = get_system_state_summary(db_path=db_path)
-    grounding = "ONLY reference tasks, events, or agents explicitly listed in [LIVE SYSTEM STATE] below. Never invent project names or fake status."
-    sections = [base_soul, grounding, f"[LIVE SYSTEM STATE]\n{state}"]
-    memories = retrieve_memories(query, k=3, docs_dir=docs_dir, chroma_dir=chroma_dir) if query else []
-    if memories:
-        sections.append("[RELEVANT MEMORY]\n" + "\n".join(f"- ({m['collection']}) {m['text']}" for m in memories))
-    return "\n\n".join(sections)
 def load_history(soul_path: Path | None = None, db_path: Path | None = None, limit: int = 10) -> list[dict[str, str]]:
     """Build initial chat history from soul.md and recent persisted turns."""
     history: list[dict[str, str]] = [{"role": "system", "content": load_soul(soul_path)}]
@@ -64,12 +53,16 @@ def load_history(soul_path: Path | None = None, db_path: Path | None = None, lim
             if e["handing_off"]:
                 history.append({"role": "assistant", "content": e["handing_off"]})
     return history
+
+
 def print_history(db_path: Path | None = None, limit: int = 5) -> None:
     """Print the last `limit` logged events from events.db."""
     events = get_recent_events(limit=limit, db_path=db_path)
     for e in reversed(events):
         print(f"[{e['id']}] {e['timestamp']} | {e['from_agent']} -> {e['to_agent']} ({e['status']}) | {e['completed']}")
     print("" if events else "No events logged yet.\n")
+
+
 def run_chat(client: Any = None, model: str | None = None, soul_path: Path | None = None, env_path: Path | None = None, db_path: Path | None = None, tasks_db_path: Path | None = None) -> None:
     """Run the interactive terminal chat loop until /exit or Ctrl+C."""
     active_model = model or get_model(env_path)
@@ -134,16 +127,16 @@ def run_chat(client: Any = None, model: str | None = None, soul_path: Path | Non
                     note = f"{len(conflicts)} conflict(s) detected after task #{claimed['id']}"
                     log_event(from_agent="omen", to_agent="omen", completed=task_payload, handing_off=note, next_task="Review conflict", status="conflict_notice", project_id="omen", db_path=active_db)
                     conflict_notes.append(note)
-            body = "\n\n".join(f"Task: {tp}\n{lbl} output:\n{out}" for lbl, tp, out in outputs) if outputs else f"Task: {payload}\nCoder output:\n{run_coder(payload, project_id='omen', client=active_client, db_path=active_db, env_path=env_path)}"
-            conflict_block = ("\n\n[CONFLICT NOTICE]\n" + "\n".join(conflict_notes)) if conflict_notes else ""
+            if not outputs:
+                outputs = [("Coder", payload, run_coder(payload, project_id="omen", client=active_client, db_path=active_db, env_path=env_path))]
             guardian_report = run_guardian(project_id="omen", db_path=active_db, tasks_db_path=tasks_db_path, env_path=env_path, auto_remediate=False)
-            guardian_block = "" if guardian_report.startswith("Guardian clean") else f"\n\n[GUARDIAN REPORT]\n{guardian_report}"
-            reply = send_turn(active_client, active_model, history, f"{body}{conflict_block}{guardian_block}\n\nPresent this to Manan in your voice, preserving all code.")
+            reply = synthesize_task_reply(outputs, guardian_report, active_client, active_model, conflict_notes=conflict_notes, history=history, turn_fn=send_turn)
         else:
-            reply = send_turn(active_client, active_model, history, user_input)
+            reply = build_chat_reply(user_input, active_client, active_model, soul_path=soul_path, db_path=active_db, env_path=env_path, history=history, turn_fn=send_turn, **mem_kw)
         log_event(from_agent="user", to_agent="omen", completed=user_input, handing_off=reply, status="done", project_id="omen", db_path=active_db)
         append_memory("conversations", f"User: {user_input[:200]}\nOmen: {reply[:300]}", **mem_kw)
         print(f"Omen: {reply}\n")
+
 
 if __name__ == "__main__":
     run_chat()

@@ -36,11 +36,11 @@ def test_fetch_url_real_local_server():
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        full = fetch_url(f"http://127.0.0.1:{port}/", max_chars=4000)
+        full = fetch_url(f"http://127.0.0.1:{port}/", max_chars=4000, backend="static")
         assert "Hello Omen" in full and "<h1>" not in full
-        short = fetch_url(f"http://127.0.0.1:{port}/", max_chars=25)
+        short = fetch_url(f"http://127.0.0.1:{port}/", max_chars=25, backend="static")
         assert short.endswith("...[truncated]")
-        assert fetch_url("http://127.0.0.1:1/unreachable").startswith("Error fetching ")
+        assert fetch_url("http://127.0.0.1:1/unreachable", backend="static").startswith("[via: static] Error fetching ")
     finally:
         server.shutdown()
         server.server_close()

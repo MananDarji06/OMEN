@@ -57,7 +57,12 @@ def _execute_researcher_tool(
         args = dict(arguments or {})
 
     if name == "fetch_url":
-        return fetch_url(str(args.get("url", "")), max_chars=int(args.get("max_chars", 4000)))
+        return fetch_url(
+            str(args.get("url", "")),
+            max_chars=int(args.get("max_chars", 4000)),
+            backend=str(args.get("backend", "auto")),
+            db_path=db_path,
+        )
     if name == "run_shell":
         return run_shell(
             str(args.get("command", "")),
